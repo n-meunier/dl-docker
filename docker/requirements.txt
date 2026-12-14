@@ -1,3 +1,0 @@
-soundscrape
-bandcamp-downloader
-woof

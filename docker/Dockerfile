@@ -1,26 +1,52 @@
 FROM ubuntu:24.04
 
-LABEL Description="Ubuntu 24.04 with yt-dlp packages" Version="1.0" Maintainer="Nicolas Meunier <nm.nicolasmeunier@gmail.com>"
-SHELL ["/bin/bash", "-c"]
+LABEL Description="Ubuntu 24.04 with yt-dlp, ffmpeg, and media tools" \
+      Version="2.0" \
+      Maintainer="Nicolas Meunier <nm.nicolasmeunier@gmail.com>"
 
-ENV LANG=C.UTF-8
-ENV LC_ALL=C.UTF-8
-ENV TZ=Asia/Tokyo
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    TZ=Asia/Tokyo \
+    VIRTUAL_ENV=/opt/venv \
+    PATH="/opt/venv/bin:${PATH}"
+
+# Official static Deno binary (multi-arch amd64 + arm64) used natively by yt-dlp for JS challenges
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 
 RUN apt-get update && \
-    apt-get install -y \
-        python3 \
-        python3-pip \
+    apt-get upgrade -y && \
+    apt-get install -y --no-install-recommends \
+        atomicparsley \
+        ca-certificates \
         curl \
         ffmpeg \
+        gosu \
         nano \
-        nodejs && \
-    apt-get clean
+        python3 \
+        python3-pip \
+        python3-venv \
+        tzdata && \
+    rm -rf /var/lib/apt/lists/* && \
+    userdel -r ubuntu 2>/dev/null || true
 
-RUN python3 -m pip install --break-system-packages --no-cache-dir "yt-dlp[default]"
+# Install latest yt-dlp (with default extras + curl-cffi) in a shared writable venv
+# so non-root users can also run `ydl-update` inside a running container.
+RUN python3 -m venv /opt/venv && \
+    /opt/venv/bin/pip install --no-cache-dir --upgrade pip && \
+    /opt/venv/bin/pip install --no-cache-dir --upgrade "yt-dlp[default,curl-cffi]" && \
+    chmod -R a+rwX /opt/venv && \
+    mkdir -p /dl-docker-dir /etc/dl-docker
 
-RUN echo 'alias ydl="yt-dlp -i"' >> ~/.bashrc && \
-    echo 'alias ydlm="yt-dlp -i -x --audio-format mp3 --embed-thumbnail --embed-metadata "' >> ~/.bashrc && \
-    echo 'alias ydlv="yt-dlp -i -f mp4 "' >> ~/.bashrc
+COPY bashrc.sh /etc/dl-docker/bashrc.sh
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 
+RUN chmod +x /usr/local/bin/entrypoint.sh && \
+    echo '[ -f /etc/dl-docker/bashrc.sh ] && . /etc/dl-docker/bashrc.sh' >> /etc/bash.bashrc
+
+WORKDIR /dl-docker-dir
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["/bin/bash"]
